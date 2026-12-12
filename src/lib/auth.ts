@@ -19,35 +19,29 @@ export type Viewer = {
 /** The signed-in user with their TSERKITA profile. Cached per request. */
 export const getViewer = cache(async (): Promise<Viewer | null> => {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-  if (!user) return null;
+  // getClaims verifies the session JWT (locally when the project uses asymmetric signing keys),
+  // avoiding a round trip to the Auth server on every page.
+  const { data: claimsData } = await supabase.auth.getClaims();
+  const claims = claimsData?.claims;
+  if (!claims?.sub) return null;
+  const userId = claims.sub;
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role, full_name, is_active")
-    .eq("id", user.id)
-    .maybeSingle();
+  // Profile and instructor record in parallel (one round trip instead of two in sequence).
+  const [{ data: profile }, { data: instructorRow }] = await Promise.all([
+    supabase.from("profiles").select("role, full_name, is_active").eq("id", userId).maybeSingle(),
+    supabase.from("instructors").select("id, full_name, photo_url, is_active").eq("profile_id", userId).maybeSingle(),
+  ]);
   if (!profile) return null;
-
-  let instructor: Viewer["instructor"] = null;
-  if (profile.role === "instructor") {
-    const { data } = await supabase
-      .from("instructors")
-      .select("id, full_name, photo_url, is_active")
-      .eq("profile_id", user.id)
-      .maybeSingle();
-    instructor = data;
-  }
+  const instructor: Viewer["instructor"] = profile.role === "instructor" ? instructorRow : null;
+  const meta = (claims.user_metadata ?? {}) as Record<string, unknown>;
 
   return {
-    userId: user.id,
-    email: user.email ?? "",
+    userId,
+    email: typeof claims.email === "string" ? claims.email : "",
     role: profile.role,
     fullName: profile.full_name,
     isActive: profile.is_active && (profile.role !== "instructor" || !!instructor?.is_active),
-    mustChangePassword: user.user_metadata?.must_change_password === true,
+    mustChangePassword: meta.must_change_password === true,
     instructor,
   };
 });

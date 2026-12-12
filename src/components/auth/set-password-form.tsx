@@ -23,7 +23,8 @@ export function SetPasswordForm() {
 
   async function onSubmit(v: z.infer<typeof schema>) {
     setError(null);
-    const { error } = await createClient().auth.updateUser({
+    const supabase = createClient();
+    const { error } = await supabase.auth.updateUser({
       password: v.password,
       data: { must_change_password: false },
     });
@@ -31,6 +32,8 @@ export function SetPasswordForm() {
       setError(error.message);
       return;
     }
+    // Issue a fresh token so the cleared flag reaches the server (it reads it from the token).
+    await supabase.auth.refreshSession();
     toast.success("Password updated.");
     router.replace("/");
     router.refresh();
